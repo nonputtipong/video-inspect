@@ -89,6 +89,27 @@ def main() -> None:
         check(guide.count("across the cut") == 2 and "boundary +" in guide, "speech spans both shots and sound follows cut")
         check(str(root) not in guide and (watch / "grid_000.png").is_file() and (watch / "audio.wav").is_file(),
               "guide uses portable media without absolute paths")
+        coverage = json.loads((watch / "coverage.json").read_text())
+        check(coverage["fps"] is None and coverage["source_frames"] == 180 and coverage["inspected_frames"] == 0,
+              "adaptive coverage starts with no claimed inspections")
+        fixed = root / "fixed"
+        run("understand.py", str(mp4), "--out-dir", str(fixed), "--fps", "5", "--transcript", str(tx))
+        cov = fixed / "coverage.json"
+        before = json.loads(cov.read_text())
+        check(before["extracted_frames"] == 30 and before["skipped_frames"] == 150 and before["pending_frames"] == 30,
+              "5 fps keeps 30 distinct source frames, including the static hold")
+        run("understand.py", "--out-dir", str(fixed), "--reviewed", "2", "2")
+        after = json.loads(cov.read_text())
+        check(after["inspected_frames"] == 14 and after["pending_frames"] == 16,
+              "the partial last grid counts once, excluding empty cells")
+        run("understand.py", "--out-dir", str(fixed), "--reviewed", "1")
+        check(json.loads(cov.read_text())["inspected_frames"] == 30, "review progress accumulates")
+        ntsc = root / "ntsc.mp4"
+        ffmpeg("-f", "lavfi", "-i", "testsrc2=r=30000/1001:s=144x128:d=1", "-c:v", "libx264", str(ntsc))
+        run("understand.py", str(ntsc), "--out-dir", str(root / "native"), "--fps", "29.97")
+        native = json.loads((root / "native" / "coverage.json").read_text())
+        check(native["extracted_frames"] == 30 and native["skipped_frames"] == 0,
+              "rounded native fps keeps every frame of 30000/1001 video")
         check(idx["tempo"] is None and idx["swells"] == [], "a steady tone has no beat and no swell")
         check(bool(idx["onsets"]) and "click-like" in idx["onsets"][0].get("label", ""),
               f"the 20 ms noise burst is labelled by its shape ({[o.get('label') for o in idx['onsets'] or []]})")

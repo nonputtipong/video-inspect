@@ -1,12 +1,13 @@
 {
   "name": "video-inspect",
   "owner": { "name": "nonputtipong" },
-  "description": "Free, local, offline video and image inspection for Claude Code.",
+  "description": "Portable video and image inspection with offline analysis by default.",
   "plugins": [
     {
       "name": "video-inspect",
       "source": ".",
-      "description": "Watch, check and study videos and images with local tools only: shot index, frame grids, OCR, local Whisper transcript, sound hits and beats, pre-posting QA, and comparison with reference videos and stills.",
+      "version": "1.5.0",
+      "description": "Review videos with adaptive or fixed FPS sampling, timestamped frame grids and explicit review tracking. Check render quality, study pacing and audio, and compare videos and stills against references.",
       "homepage": "https://github.com/nonputtipong/video-inspect",
       "license": "MIT"
     }

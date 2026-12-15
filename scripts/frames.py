@@ -8,7 +8,8 @@ Near-identical neighbours are dropped, except a shot's own frame, and on clips u
 3 minutes no gap between kept frames grows past --max-gap. The shot list comes from
 index.py (pass --index to reuse one) and the frame budget grows to one frame per shot.
 
-Other modes: --force keyframe (encoder I-frames), --force uniform (fixed fps), and
+Other modes: --force keyframe (encoder I-frames), --force uniform (fixed fps),
+--force sample (source frames only, one per nonempty interval or all at source rate), and
 --at 4:32,7:10 for exactly one frame at each named moment (no dropping).
 
 Grids read left to right, top to bottom, and every cell has its time stamped in the
@@ -92,7 +93,7 @@ def grab(video: str, folder: Path, width: int, times: list[float], origin: float
     for t in times:
         i = bisect.bisect_left(stamps, t - 1e-6)
         if i < len(got):
-            out.append({"path": got[i][1], "t_ms": int(round(t * 1000))})
+            out.append({"path": got[i][1], "t_ms": int(round(t * 1000)), "source_s": stamps[i]})
         else:
             print(f"[frames] no frame at {common.clock(int(t * 1000))} (past the end?)", file=sys.stderr)
     return out
@@ -106,6 +107,22 @@ def keyframes(video: str, folder: Path, width: int, start: float | None, end: fl
     files = sorted(folder.glob("k_*.jpg"))
     return [{"path": str(f), "t_ms": int(round(((stamps[i] if i < len(stamps) else 0.0) + (start or 0.0)) * 1000))}
             for i, f in enumerate(files)]
+
+
+def sample(video: str, folder: Path, width: int, fps: float, source_fps: float) -> list[dict]:
+    """First actual frame in each nonempty time bin. Never synthesize repeats across gaps."""
+    # Binning at the rounded native rate (e.g. 29.97) can lose a frame.
+    select = "null" if fps == source_fps else (
+        f"select='isnan(prev_t)+gt(floor((t-start_t)*{fps}+1e-7),floor((prev_t-start_t)*{fps}+1e-7))'")
+    r = run(["ffmpeg", "-hide_banner", "-nostats", "-i", video, "-map", "0:v:0",
+             "-vf", f"{select},scale={width}:-2,showinfo", "-fps_mode", "passthrough",
+             "-q:v", "4", "u_%09d.jpg"], cwd=folder)
+    r.check_returncode()
+    times = [float(t) for t in PTS_RE.findall(r.stderr)]
+    files = sorted(folder.glob("u_*.jpg"))
+    if len(times) != len(files):
+        sys.exit("sample timestamps do not match extracted files")
+    return [{"path": str(p), "t_ms": round(t * 1000), "label": common.clock_ms(t)} for p, t in zip(files, times)]
 
 
 def uniform(video: str, folder: Path, width: int, fps: float, start: float | None, end: float | None) -> list[dict]:
@@ -268,7 +285,7 @@ def main() -> None:
                     help="Cells per grid: 16 to read on-screen text, 36 for faces and fine "
                          "action, 64 for plot and scenes (default).")
     ap.add_argument("--fps", type=float, default=0.0,
-                    help="Sampling rate for --force uniform (default: from --budget).")
+                    help="Sampling rate for --force sample or --force uniform.")
     ap.add_argument("--budget", type=int, default=None,
                     help=f"Most frames for the whole run (default {DEFAULT_BUDGET}, raised to one "
                          f"per shot up to {SHOT_BUDGET_CAP}). Thinned evenly, never cut at the end. 0 = no cap.")
@@ -281,7 +298,7 @@ def main() -> None:
     ap.add_argument("--max-gap", type=float, default=None,
                     help="Longest gap between kept frames in seconds (default 0.5 up to 3 min, off beyond).")
     ap.add_argument("--no-labels", action="store_true", help="Leave the time stamps off the cells.")
-    ap.add_argument("--force", choices=["shots", "keyframe", "uniform"],
+    ap.add_argument("--force", choices=["shots", "keyframe", "uniform", "sample"],
                     help="Frame picker (default shots).")
     ap.add_argument("--index", help="index.json from index.py, to reuse its shots instead of decoding again.")
     ap.add_argument("--at", help="Comma-separated moments (SS, MM:SS or HH:MM:SS): exactly one frame "
@@ -344,7 +361,12 @@ def main() -> None:
             print(f"[frames] {len(shots)} shots -> {anchors} shot anchors + {len(frames) - anchors} fill frames",
                   file=sys.stderr)
         else:
-            if engine == "uniform":
+            if engine == "sample":
+                if not 0 < args.fps <= meta["fps"] or start is not None or end is not None:
+                    ap.error("sample requires a positive --fps up to the source rate and a full video")
+                fps = args.fps
+                frames = sample(video, raw, args.cell_width, fps, meta["fps"])
+            elif engine == "uniform":
                 fps = args.fps if args.fps > 0 else max(min(4.0, budget / (hi - lo)) if budget > 0 else 4.0, 0.05)
                 frames = uniform(video, raw, args.cell_width, fps, start, end)
             else:
@@ -378,7 +400,8 @@ def main() -> None:
             c, r = (cols, rows) if len(chunk) == args.cells else layout(len(chunk), cell_w / cell_h)
             if make_grid(chunk, c, r, cell_w, cell_h, png, work, not args.no_labels):
                 grids.append({"path": str(png), "cols": c, "rows": r,
-                              "cells": [{"index": i, "t_ms": f["t_ms"], "t_label": common.clock(f["t_ms"]),
+                              "cells": [{"index": i, "t_ms": f["t_ms"], "t_label": f.get("label") or common.clock(f["t_ms"]),
+                                         **({"source_s": f["source_s"]} if engine == "cues" else {}),
                                          **({"shot": f["shot"]} if "shot" in f else {})}
                                         for i, f in enumerate(chunk)]})
         if not grids:
@@ -390,7 +413,7 @@ def main() -> None:
             "grid_cols": cols, "grid_rows": rows,   # a short last grid has its own cols/rows
             "labels": not args.no_labels, "frames_extracted": extracted, "frames_deduped": dropped,
             "frames_thinned_for_budget": thinned, "budget": budget,
-            "sampling_fps": round(fps, 3) if engine == "uniform" else None,
+            "sampling_fps": round(fps, 3) if engine in ("uniform", "sample") else None,
             "frames_used": len(frames), "range": {"start_s": start, "end_s": end},
             "reading_order": "left-to-right, top-to-bottom", "grids": grids,
         }

@@ -4,11 +4,21 @@ A portable video and image inspection skill. Local scripts measure the media and
 
 ## Use with any agent
 
-Unpack the supplied `video-inspect` folder in your agent's skills directory, or open [SKILL.md](SKILL.md) as instructions. If the agent cannot run commands, prepare the files on a computer with Python, FFmpeg and ffprobe. From the unpacked folder run
+Download the [latest release](https://github.com/nonputtipong/video-inspect/releases/latest), extract the source archive and rename the extracted folder to `video-inspect`. Place it in your agent's skills directory or open [SKILL.md](SKILL.md) as instructions. If the agent cannot run commands, prepare the files on a computer with Python, FFmpeg and ffprobe. From the unpacked folder run
 
 ```bash
 uv run --no-project python -I scripts/understand.py clip.mp4 --out-dir watch
 ```
+
+Sampling defaults to adaptive. For a fixed rate, ask “Watch this at 10 FPS” or append `--fps 10` to the command above. Each nonempty 100 ms interval contributes its first frame. Use a positive rate up to the reported source FPS. At the source rate every frame is kept, including static holds. A fixed rate bypasses the adaptive 2,048-sample cap. Large videos can take substantial time and disk space.
+
+After examining all populated cells in grids 1 and 2, record progress with
+
+```bash
+uv run --no-project python -I scripts/understand.py --out-dir watch --reviewed 1 2
+```
+
+`coverage.json` counts distinct source frames. Extracted plus skipped equals the source total. Inspected plus pending equals extracted. Inspection starts at zero and relies on explicit review marks. Numbers follow WATCH.md, where Grid 1 is grid_000.png. The lists under `grids` hold sample IDs shared across repeated cells, not source frame numbers.
 
 Plain `python3 -I` also works. Choose a new output directory. Open `watch/WATCH.md` with its PNG grids and optional WAV soundtrack. The guide aligns samples, recognized text, sound onsets, pauses and available speech by shot. Supply `--transcript transcript.json` from transcript.py if available. Text-only models can reason about those timings and words but cannot independently verify the images. No files are uploaded by this command. The output contains recognizable frames and audio, so share it only with an authorized recipient.
 
@@ -16,7 +26,7 @@ In Codex, ask for “video-inspect with Astra” to pair the local checks with G
 
 ## What it does
 
-- **Understand a video.** It builds a shot index (cuts, motion, light, silences, sound hits timed to about 5-10 ms with a shape label ("click-like", "whoosh-like") and each cut's offset to its nearest hit, tempo and beats with each cut's distance to the beat, swells and drops), on-screen text with screen positions, timestamped frame grids and a transcript, so Claude can summarize the video and cite times.
+- **Understand a video.** The shot index tracks cuts, motion, light, pauses, sound hits and beats. Use the timestamped grids, available transcript and OCR results to follow the action. The portable guide records sampling coverage and lets reviewers mark completed grids.
 - **See the sound.** Audio sheets put a spectrogram, waveform and loudness strip under the shot thumbnails, with cuts, sound hits and beats marked in different colours, one picture per 30 seconds.
 - **Check a render before posting.** It produces one PASS/FIX report (SKIPPED for checks a missing tool can't run) covering size, fps, duration, loudness (LUFS), loudness range and true peak, clipping, sudden loudness jumps, music too close to the voice, planned sound effects that are buried, silences, black, frozen or glitch frames, shot count, sound hits that land off their cuts (`--sync-tol`), label spelling, text hidden under TikTok/Reels/Shorts buttons, and script vs speech.
 - **Study reference videos.** It measures cuts per minute, median shot length, sound hits and how they sit on the cuts, tempo and cuts on the beat, silence %, words per minute and an on-screen label timeline.
@@ -40,7 +50,7 @@ It works best on macOS (Apple Silicon). On Linux and Windows, use Tesseract and 
 
 ## Installation
 
-For the portable edition use the files above. The following commands install the upstream Claude Code release, which may differ from this copy.
+For a stable version, follow the release instructions above. To install the current main branch directly in Claude Code, clone the repository into the skills directory.
 
 ```bash
 git clone https://github.com/nonputtipong/video-inspect.git ~/.claude/skills/video-inspect
@@ -94,7 +104,7 @@ python3 -I scripts/check.py render.mp4 --out-dir work/check --profile work/profi
 python3 -I scripts/compare.py --stills a.png b.png --refs refs/ --out-dir work
 ```
 
-See [`SKILL.md`](SKILL.md) for every option and how Claude is told to read the output.
+See [`SKILL.md`](SKILL.md) for review instructions or run any script with `--help` for its options.
 
 Self-tests for the picture checks, for how frames.py spreads frames by motion, for the sound measures and for the sheet marks:
 
@@ -125,7 +135,7 @@ python3 -I tests/smoke_test.py
 ```
 SKILL.md                      Instructions for the reviewing agent
 scripts/
-  understand.py               Portable viewing guide, frame grids and audio
+  understand.py               Portable viewing guide, FPS selection and review coverage
   common.py                   Shared helpers: fenced temp folders, OCR backends, ffprobe
   index.py                    Shot index: cuts, motion, light, sound hits, silences, OCR text
   audio.py                    Sound measures: hit onsets every 5 ms and their shape labels,
