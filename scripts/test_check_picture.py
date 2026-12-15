@@ -4,10 +4,31 @@ Usage: uv run --no-project --with numpy python -I scripts/test_check_picture.py
 """
 import json, subprocess, sys, tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from check import picture_scan
+
+# A one-pixel change gives YAVG=6.94444e-05. Two adjacent holds must stay separate.
+with tempfile.TemporaryDirectory() as tmp:
+    video = Path(tmp) / "holds.mkv"
+    pixels = np.full((60, 320, 180), 50, dtype=np.uint8)
+    pixels[30:] = 150
+    pixels[::2, 0, 0] += 4
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "rawvideo", "-pix_fmt", "gray", "-s", "180x320",
+                    "-r", "30", "-i", "-", "-c:v", "ffv1", str(video)], input=pixels.tobytes(), check=True)
+    args = SimpleNamespace(mask_band="none", freeze_s=0.5, cuts=None, cut_tol=0.1)
+    review = []
+    rows, _ = picture_scan(str(video), 30, Path(tmp), args, [], [], review)
+    assert len(review) == 2
+    for t, event in enumerate(review):
+        assert event["kind"] == "freeze" and event["start"] == t and abs(event["end"] - t - 1) < .001, review
+    assert [r for r in rows if "frozen for" in r] == [
+        "- 00:00.0 frozen for 1.00s", "- 00:01.0 frozen for 1.00s"], rows
+
 H, W = 640, 360
 y, x = np.mgrid[0:H, 0:W]
 blocks = np.random.default_rng(1).integers(0, 255, (H // 40 + 2, W // 40 + 2, 3))

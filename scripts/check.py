@@ -37,6 +37,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import audio  # noqa: E402
 import common  # noqa: E402
+from index import read_metadata  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 # Approximate overlay danger zones on a 1080x1920 frame (fractions of width/height).
@@ -57,10 +58,10 @@ def norm(w: str) -> str:
     return w.strip(".,'").replace(",", "")
 
 
-FREEZE_DIFF = 0.05     # mean |ΔY| (0–255, 180x320) below this = no visible change; encoder noise on a still is ~0.003–0.02
+FREEZE_DIFF = 0.025    # mean |ΔY| (0–255, 180x320) just above typical still-frame noise (~0.003–0.02)
 
 
-def picture_scan(video: str, fps: float, out: Path, args, shots: list[dict], res: list) -> tuple[list[str], list[str]]:
+def picture_scan(video: str, fps: float, out: Path, args, shots: list[dict], res: list, review: list) -> tuple[list[str], list[str]]:
     """Frame-by-frame picture checks in one decode:
     frozen stretches, one/two-frame glitches, unplanned jumps, per-shot luma/saturation, frame strips."""
     tmp = common.make_tmp("pic")
@@ -73,11 +74,11 @@ def picture_scan(video: str, fps: float, out: Path, args, shots: list[dict], res
                         f"[a]tblend=all_mode=difference,signalstats,metadata=print:file=d.txt[d];"
                         "[b]scale=45:80:flags=area,format=gray[r]",
                         "-map", "[d]", "-f", "null", "-", "-map", "[r]", "-f", "rawvideo", raw.name], cwd=tmp, check=True)
-        stxt, dtxt = sf.read_text(encoding="utf-8"), df.read_text(encoding="utf-8")
-        ts = [float(x) for x in re.findall(r"pts_time:([\d.]+)", stxt)]
-        luma = [(float(x) - 16) / 219 for x in re.findall(r"signalstats\.YAVG=([\d.]+)", stxt)]
-        sat = [float(x) for x in re.findall(r"signalstats\.SATAVG=([\d.]+)", stxt)]
-        d = [float(x) for x in re.findall(r"signalstats\.YAVG=([\d.]+)", dtxt)]   # d[k]: change from frame k to k+1
+        stats = read_metadata(sf)
+        ts = [r["t"] for r in stats]
+        luma = [(r["signalstats.YAVG"] - 16) / 219 for r in stats]
+        sat = [r["signalstats.SATAVG"] for r in stats]
+        d = [r["signalstats.YAVG"] for r in read_metadata(df)]  # d[k]: change from frame k to k+1
         tiny = raw.read_bytes()
         fs = 45 * 80
         frame = lambda i: tiny[i * fs:(i + 1) * fs]
@@ -89,13 +90,16 @@ def picture_scan(video: str, fps: float, out: Path, args, shots: list[dict], res
         need, run_start, freezes = max(2, round(args.freeze_s * fps)), None, []
         still = lambda k: 0 <= k < len(d) and d[k] < FREEZE_DIFF
         for k, x in enumerate(d + [1e9]):
-            if x < FREEZE_DIFF or (still(k - 1) and still(k + 1)):  # a lone encoder keyframe blip doesn't end a hold
+            # Bridge small encoder blips, never a scene change between two holds.
+            if x < FREEZE_DIFF or (x < 1.0 and still(k - 1) and still(k + 1)):
                 run_start = k if run_start is None else run_start
             else:
-                if run_start is not None and k - run_start >= need:
-                    freezes.append((ts[run_start], (k - run_start) / fps))
+                if run_start is not None and k - run_start + 1 >= need:
+                    end = ts[k + 1] if k + 1 < len(ts) else ts[k] + 1 / fps
+                    freezes.append((ts[run_start], end - ts[run_start]))
                 run_start = None
         for t, dur in freezes:
+            review.append({"kind": "freeze", "start": t, "end": t + dur})
             rows.append(f"- {common.fmt_ts(t)} frozen for {dur:.2f}s")
             strips.append(t)
         res.append(("frozen picture", not freezes, f"{len(freezes)} stretches of {args.freeze_s:g}s+ with no visible change"
@@ -124,6 +128,7 @@ def picture_scan(video: str, fps: float, out: Path, args, shots: list[dict], res
                 if not jumps or t - jumps[-1] > 3 / fps:
                     jumps.append(t)
         for t in glitches:
+            review.append({"kind": "glitch", "start": t, "end": t + 2 / fps})
             rows.append(f"- {common.fmt_ts(t)} glitch: the picture jumps and snaps back within 2 frames")
             strips.append(t)
         res.append(("glitch frames", not glitches, f"{len(glitches)} one/two-frame glitches"
@@ -192,6 +197,7 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
     res: list[tuple[str, bool | None, str]] = []   # None = couldn't run here: SKIPPED, not FIX
     measures: dict = {}                            # plain numbers, for check.json
+    review = []
 
     m = common.probe(video)
     w, h = (int(x) for x in args.expect_size.lower().split("x"))
@@ -225,11 +231,13 @@ def main() -> None:
         starts = [float(x) for x in re.findall(r"silence_start: (-?[\d.]+)", s)]
         ends = [float(x) for x in re.findall(r"silence_end: (-?[\d.]+)", s)]
         gaps = [(a, b) for a, b in zip(starts, ends) if a > 0.05 and b < m["duration_s"] - 0.05]
+        review.extend({"kind": "silence", "start": a, "end": b} for a, b in gaps)
         res.append(("silences", not gaps, f"{len(gaps)} over {args.min_silence}s"
                     + ("" if not gaps else ": " + ", ".join(f"{common.fmt_ts(a)}–{common.fmt_ts(b)}" for a, b in gaps[:10]))))
 
     b = run(["ffmpeg", "-hide_banner", "-nostats", "-i", video, "-vf", "blackdetect=d=0.1:pix_th=0.10", "-an", "-f", "null", "-"])
     blacks = re.findall(r"black_start:([\d.]+) black_end:([\d.]+)", b)
+    review.extend({"kind": "black", "start": float(a), "end": float(b)} for a, b in blacks)
     res.append(("black frames", not blacks, f"{len(blacks)} black stretches"
                 + ("" if not blacks else ": " + ", ".join(f"{common.fmt_ts(float(a))}–{common.fmt_ts(float(z))}" for a, z in blacks[:10]))))
     # Shots + on-screen text, via the index (local OCR).
@@ -251,7 +259,7 @@ def main() -> None:
     no_ocr = ("" if idx.get("ocr_backend") else
               "index.py failed" if not idx else "no OCR engine (needs macOS Vision or Tesseract)")
 
-    pic_rows, shot_rows = picture_scan(video, m["fps"], out, args, idx.get("shots", []), res)
+    pic_rows, shot_rows = picture_scan(video, m["fps"], out, args, idx.get("shots", []), res, review)
 
     # Hit-to-cut sync, against the planned cuts when given. A cut with no hit in reach is
     # listed but never a FIX: under dense music a hit can be there and not be measurable.
@@ -454,6 +462,7 @@ def main() -> None:
     (out / "check.md").write_text("\n".join(md) + "\n", encoding="utf-8")
     report = {"verdict": verdict, "measures": measures, "checks": [
         {"name": n, "pass": ok, "detail": d, **({"skipped": True} if ok is None else {})} for n, ok, d in res]}
+    report["review"] = sorted(review, key=lambda event: event["start"])
     if skipped:
         report["skipped"] = skipped
     if prof is not None:

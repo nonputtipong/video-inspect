@@ -78,6 +78,16 @@ def main() -> None:
         cuts = [s["start_s"] for s in idx["shots"][1:]]
         check(len(cuts) == 1 and abs(cuts[0] - CUT_AT) < 0.1, f"one cut found at {CUT_AT}s (got {cuts})")
         check(idx["has_audio"] and idx["silence_s"] == 0, "audio seen, no silence")
+        watch = root / "portable"
+        tx = root / "timed.json"
+        tx.write_text(json.dumps({"duration_s": 6, "segments": [
+            {"t_ms": 2900, "end_ms": 3200, "text": "across the cut"}]}), encoding="utf-8")
+        r = run("understand.py", str(mp4), "--out-dir", str(watch), "--transcript", str(tx))
+        check(r.returncode == 0 and "WATCH:" in r.stdout, "portable guide runs with supplied transcript")
+        guide = (watch / "WATCH.md").read_text(encoding="utf-8")
+        check(guide.count("across the cut") == 2 and "boundary +" in guide, "speech spans both shots and sound follows cut")
+        check(str(root) not in guide and (watch / "grid_000.png").is_file() and (watch / "audio.wav").is_file(),
+              "guide uses portable media without absolute paths")
         check(idx["tempo"] is None and idx["swells"] == [], "a steady tone has no beat and no swell")
         check(bool(idx["onsets"]) and "click-like" in idx["onsets"][0].get("label", ""),
               f"the 50 ms noise burst is labelled by its shape ({[o.get('label') for o in idx['onsets'] or []]})")
