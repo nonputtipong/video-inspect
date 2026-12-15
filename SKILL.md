@@ -1,18 +1,18 @@
 ---
 name: video-inspect
-description: Free, local, offline video and image inspection. Watch a video through a shot index, timestamped frame grids, fast on-screen-text OCR with screen positions and a local Whisper transcript; hear it through sound hits timed against the cuts, sound-shape labels, tempo and beats, and audio sheets (spectrogram, waveform); check a finished render before posting (specs, loudness, clipping, loudness jumps, music over the voice, sound effects off their cuts, silences, black or frozen frames, label spelling, text under TikTok/Reels/Shorts buttons, script vs speech); study reference videos (cut rhythm, sound hits, tempo, words per minute, labels) and hold a render against their profile; and compare stills against reference images with boards and measured colour, light and detail stats. Use it whenever the user wants a video or render watched, checked, QA'd, compared with references or studied for pacing, even if they don't name a tool. Never spends API credits unless the user explicitly turns paid transcription on.
+description: Watch, check or study videos and renders with any agent. Analyze storytelling, acting, camera changes and sound using native video or portable frame sequences, timed text and audio. Includes offline inspection, optional Astra review, render QA, reference profiles, script checks and still comparisons.
 ---
 
 # video-inspect
 
-Read videos and images the way an editor would, using only local tools: ffmpeg, the macOS
+Read videos and images the way an editor would, using local measurements from ffmpeg, the macOS
 Vision OCR (or tesseract) and a cached local Whisper. Scripts do the measuring; you do the judging.
 
 ## Safety defaults (why they exist)
 - **No paid calls.** Transcripts use local Whisper. ElevenLabs runs only with `--source elevenlabs --allow-paid`
   and `VIDEO_INSPECT_ALLOW_PAID=1`. Set those only after the user approves that specific run, because each
   call spends their credits.
-- **No network.** Whisper (mlx-whisper on Apple Silicon, faster-whisper elsewhere) runs through uv with `--offline`. If its package or model isn't cached on this machine,
+- **Local scripts stay offline.** Whisper (mlx-whisper on Apple Silicon, faster-whisper elsewhere) runs through uv with `--offline`. If its package or model isn't cached on this machine,
   the script stops and says so. Ask the user before re-running with `--allow-network`. No script downloads
   a video; fetching one from a URL is a separate step the user approves (see "A video at a URL").
 - **No `.env` reading.** Keys come only from the shell environment.
@@ -23,7 +23,36 @@ Vision OCR (or tesseract) and a cached local Whisper. Scripts do the measuring; 
 
 Scripts live in `SKILL_DIR/scripts/` (the folder holding this file). Run them with `python3 -I` (on Windows: `python -I` or `py -3 -I`).
 
-## Pick the mode by the job
+## Understand a scene with any agent
+
+Choose the strongest inputs the agent can use. Keep the existing local modes for measurement, render QA, reference profiles and stills. Use the Astra route below when requested. For another authorized video viewer, follow the same review steps with its own controls. Never send footage to a new service without authorization.
+
+For an agent without a video viewer or a review that must travel between tools, run once in a fresh directory:
+
+```bash
+python3 -I SKILL_DIR/scripts/understand.py VIDEO --out-dir WORK/watch
+```
+
+Use `uv run --no-project python -I` where uv is installed. Add `--transcript FILE` for matching transcript.py JSON on the final video's clock. Otherwise the script tries cached local speech recognition when audio exists. Keep the folder together. An agent without shell access can read the prepared files directly.
+
+- **Vision:** Read WATCH.md and every linked grid. Track each character or object across frames. Compare positions against the background to distinguish camera movement from subject movement. Compare the framing before and after a brightness spike before calling it a cut.
+- **Audio:** Listen to audio.wav or the original alongside the visual timeline. Check whether a sound anticipates an action, lands on it or follows it. Confirm words by listening when possible. A sound onset alone cannot identify the speaker, sound source or exact word.
+- **Text only:** Read WATCH.md. Speech and OCR intervals crossing a cut appear in both shots. Count them once. Treat OCR as tentative, and report missing modalities. Without frames, leave appearance, gestures and camera direction unknown.
+- **When evidence is thin:** An isolated pose cannot establish how it began. Use the original and the local close-look command below around the boundary. Grid times are requested samples, not proof of frame-exact timing. Up to 2,048 samples are retained across the video. Name unverified intervals if material is missing.
+
+Answer the user's question first. For a full review, give a short account of what changed and why it matters, then group related shots into timestamped beats. For each beat cite the visible action, audible cue and resulting reaction when available. Distinguish evidence from interpretations of intent or emotion. Note contradictions such as a raised hand already in place before the narration describes the movement. For QA, run check.py too and revisit its review events with the best available viewer or local grids. Keep the raw detector findings intact.
+
+## Combined review with GPT-6.3 Astra
+
+Use this route when the user requests Astra or authorizes native video review and the Video Understanding tools are available. Native review uploads local media for processing. Respect offline requests. Otherwise use the local modes below. The scripts never call Astra or require an API key.
+
+1. Watch the selected MP4 or WebM. For a local file call `get_metadata` once with its absolute path and reuse `source_ref` in `video_view`. For a supplied sediment:// attachment use that pointer directly. Start with frames at 2 fps and audio when present. Follow `next_cursor` with unchanged settings. Record the ranges actually seen and heard. Describe action, speech and visible effects independently before reading detector results.
+2. For a local render run `check.py` as below with the project's intended size and fps. Read `check.md`, `check.json` and `index/index.md`. For a reference use `index.py` or `study.py` instead. Use local Whisper for timed words or script matching. Native listening can still explain dialogue if Whisper is unavailable. Keep skipped checks visible. For attachment-only reviews without a local file, report native coverage only.
+3. Revisit each `check.json` → `review` event in the same source. Each has a kind and start/end seconds, with end exclusive. Pad by 0.5 s on both sides within the video. Listen across silences. Inspect black frames, suspected glitches and both edges of freezes at source fps in short windows. Glitches cover up to two frames. Check the shot list, cues and user concerns even when the array is empty. On Roblox cuts inspect anticipation, contact, reaction, VFX visibility and the nearest sound. Verify brief events with local frame grids or strips when sampling is inconclusive.
+4. Check overlay warnings against the original frames. If many warnings repeat, sample across scenes and state which ones remain unverified. A flash can trigger a cut detector. Check the composition on both sides before counting a new camera shot.
+5. Report measured times separately from interpretation. Distinguish likely defects from dialogue pauses, intentional holds, flashes and OCR errors. Cite the timestamp, visible or audible evidence, confidence and any unreviewed ranges. If the viewer fails, continue with local grids and audio sheets. Never infer a clean render from sparse samples.
+
+## Pick the local mode by the job
 
 | Job | Run |
 |---|---|

@@ -1,8 +1,18 @@
 # video-inspect
 
-A [Claude Code](https://claude.com/claude-code) skill that lets Claude watch, check and study videos and images using only local tools: ffmpeg, OCR and a local Whisper transcript. It is free and offline by default, and it never spends API credits unless you turn paid transcription on.
+A portable video and image inspection skill. Local scripts measure the media and the receiving agent interprets the evidence. The scripts work offline by default. They do not require Astra or an API key.
 
-The scripts do the measuring. Claude does the judging.
+## Use with any agent
+
+Unpack the supplied `video-inspect` folder in your agent's skills directory, or open [SKILL.md](SKILL.md) as instructions. If the agent cannot run commands, prepare the files on a computer with Python, FFmpeg and ffprobe. From the unpacked folder run
+
+```bash
+uv run --no-project python -I scripts/understand.py clip.mp4 --out-dir watch
+```
+
+Plain `python3 -I` also works. Choose a new output directory. Open `watch/WATCH.md` with its PNG grids and optional WAV soundtrack. The guide aligns samples, recognized text, sound onsets, pauses and available speech by shot. Supply `--transcript transcript.json` from transcript.py if available. Text-only models can reason about those timings and words but cannot independently verify the images. No files are uploaded by this command. The output contains recognizable frames and audio, so share it only with an authorized recipient.
+
+In Codex, ask for “video-inspect with Astra” to pair the local checks with GPT-6.3 Astra Video Understanding. Native review sends the selected media for processing. The scripts remain offline by default. The agent follows [SKILL.md](SKILL.md) and uses the timestamped `review` entries in `check.json` to revisit suspected freezes, glitches, black frames and silences.
 
 ## What it does
 
@@ -30,7 +40,7 @@ It works best on macOS (Apple Silicon). On Linux and Windows, use Tesseract and 
 
 ## Installation
 
-Clone it into your Claude Code skills folder:
+For the portable edition use the files above. The following commands install the upstream Claude Code release, which may differ from this copy.
 
 ```bash
 git clone https://github.com/nonputtipong/video-inspect.git ~/.claude/skills/video-inspect
@@ -55,7 +65,7 @@ Claude Code picks it up the next time a session starts. Then just ask, for examp
 
 ## Usage
 
-Claude runs these for you, but you can also run them directly. Each script prints the path of its report on its last line.
+An agent with shell access can run these commands, or you can run them directly. Each script prints the path of its report on its last line.
 
 ```bash
 # Understand a video
@@ -113,8 +123,9 @@ python3 -I tests/smoke_test.py
 ## Project structure
 
 ```
-SKILL.md                      Instructions Claude follows when the skill is used
+SKILL.md                      Instructions for the reviewing agent
 scripts/
+  understand.py               Portable viewing guide, frame grids and audio
   common.py                   Shared helpers: fenced temp folders, OCR backends, ffprobe
   index.py                    Shot index: cuts, motion, light, sound hits, silences, OCR text
   audio.py                    Sound measures: hit onsets every 5 ms and their shape labels,
