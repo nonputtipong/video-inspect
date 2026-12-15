@@ -60,11 +60,12 @@ def main() -> None:
         folder = root / "วิดีโอ ทดสอบ"          # non-ASCII name with a space
         folder.mkdir()
         mp4, ts = folder / "คลิป.mp4", folder / "clip.ts"
+        # Allow for AAC smearing and isolate the OCR line from the moving test pattern.
         ffmpeg("-f", "lavfi", "-i", f"testsrc=s=640x360:r=30:d={CUT_AT}",
                "-f", "lavfi", "-i", f"smptebars=s=640x360:r=30:d={CUT_AT}",
                "-f", "lavfi", "-i", f"sine=frequency=440:duration={2 * CUT_AT},volume=0.2", "-i", str(TEXT_PNG),
-               "-f", "lavfi", "-i", f"anoisesrc=d=0.05:a=0.6:seed=1,adelay={int(CUT_AT * 1000) + HIT_LATE_MS}:all=1",
-               "-filter_complex", "[0:v][3:v]overlay=0:20,format=yuv420p[a];[a][1:v]concat=n=2:v=1:a=0[v];"
+               "-f", "lavfi", "-i", f"anoisesrc=d=0.02:a=0.6:seed=1,adelay={int(CUT_AT * 1000) + HIT_LATE_MS}:all=1",
+               "-filter_complex", "[3:v]pad=640:144:0:12:white[text];[0:v][text]overlay=0:0,format=yuv420p[a];[a][1:v]concat=n=2:v=1:a=0[v];"
                                   "[2:a][4:a]amix=inputs=2:normalize=0:duration=first[au]",
                "-map", "[v]", "-map", "[au]",
                "-c:v", "libx264", "-g", "60", "-pix_fmt", "yuv420p", "-c:a", "aac", str(mp4))
@@ -90,7 +91,7 @@ def main() -> None:
               "guide uses portable media without absolute paths")
         check(idx["tempo"] is None and idx["swells"] == [], "a steady tone has no beat and no swell")
         check(bool(idx["onsets"]) and "click-like" in idx["onsets"][0].get("label", ""),
-              f"the 50 ms noise burst is labelled by its shape ({[o.get('label') for o in idx['onsets'] or []]})")
+              f"the 20 ms noise burst is labelled by its shape ({[o.get('label') for o in idx['onsets'] or []]})")
         offsets = [p["offset_ms"] for p in idx["cut_sync"] or []]
         check(len(idx["onsets"] or []) == 1 and len(offsets) == 1 and abs(offsets[0] - HIT_LATE_MS) <= 15,
               f"one hit, {HIT_LATE_MS} ms after the cut (got {idx['onsets']}, offsets {offsets})")
@@ -100,7 +101,7 @@ def main() -> None:
             check(bool(hits), f"{idx['ocr_backend']} OCR read the printed text ({[o['text'] for o in texts][:6]})")
             check(bool(hits) and hits[0]["start_s"] < 0.5 and abs(hits[0]["end_s"] - CUT_AT) < 0.6,
                   "printed text spans the first shot (0-3 s)")
-            check(bool(hits) and 0.05 < hits[0]["box"][1] < 0.2, "its box sits near the top of the frame")
+            check(bool(hits) and 0.05 < hits[0]["box"][1] < 0.2, f"its box sits near the top of the frame ({hits[:1]})")
             check(all(o["box"] and len(o["box"]) == 4 for o in texts), "every OCR span has a screen box")
         else:
             print("skip  OCR (no Vision or Tesseract here)", flush=True)
